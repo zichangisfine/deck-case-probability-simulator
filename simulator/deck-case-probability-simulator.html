@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>牌組概率模擬器</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: auto;
+      color: #000;
+      font-size: 12px;
+      font-family: "Microsoft JhengHei", "微軟正黑體", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      color: #000;
+      font-size: 12px;
+      font-family: "Microsoft JhengHei", "微軟正黑體", sans-serif;
+    }
+
+    .app {
+      width: 100vw;
+      height: 100vh;
+      min-width: 1280px;
+      min-height: 900px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+    }
+
+    .panel {
+      padding: 10px;
+      overflow: visible;
+    }
+
+    .panel-top-left {
+      grid-column: 1;
+      grid-row: 1;
+      border-right: 1px solid #ddd;
+      border-bottom: 1px solid #ddd;
+    }
+
+    .panel-top-right {
+      grid-column: 2;
+      grid-row: 1;
+      border-bottom: 1px solid #ddd;
+    }
+
+    .panel-bottom {
+      grid-column: 1 / 3;
+      grid-row: 2;
+      border-top: 1px solid #ddd;
+    }
+
+    .desc {
+      margin-bottom: 8px;
+      line-height: 1.4;
+      min-height: 36px;
+    }
+
+    table {
+      border-collapse: collapse;
+      border: none;
+    }
+
+    td, th {
+      border: none;
+      padding: 2px 6px;
+      height: 26px;
+      font-weight: normal;
+      text-align: left;
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+
+    .case-table input,
+    .deck-input {
+      width: 100%;
+      height: 22px;
+      padding: 0 4px;
+      border: 1px solid #999;
+      border-radius: 3px;
+      background: #fff;
+    }
+
+    .case-table .col-label {
+      width: 130px;
+    }
+
+    .case-table .col-input {
+      width: 180px;
+    }
+
+    .button-row {
+      margin-top: 8px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+
+    button {
+      border: 1px solid #999;
+      border-radius: 3px;
+      background: #f8f8f8;
+      padding: 2px 8px;
+      height: 24px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    button:active {
+      background: #e9e9e9;
+    }
+
+    .result-wrap {
+      margin-top: 0;
+    }
+
+    .result-table .col-case {
+      width: 180px;
+    }
+
+    .result-table .col-prob {
+      width: 120px;
+    }
+
+    .result-table .col-score {
+      width: 120px;
+    }
+
+    .bottom-desc {
+      margin-bottom: 10px;
+      min-height: 18px;
+    }
+
+    .deck-grid {
+      display: grid;
+      grid-template-columns: repeat(10, 1fr);
+      grid-template-rows: repeat(6, 1fr);
+      gap: 4px;
+      width: 100%;
+      max-width: 1060px;
+    }
+
+    .deck-cell {
+      border: 1px solid #999;
+      border-radius: 8px;
+      height: 36px;
+      padding: 6px;
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .deck-input {
+      width: 100%;
+      text-align: center;
+    }
+
+    .deck-input:disabled {
+      background: #efefef;
+      border-color: #bbb;
+      cursor: not-allowed;
+    }
+
+    .muted {
+      color: #000;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <section class="panel panel-top-left">
+      <div class="desc" id="leftDesc">
+        <div>模擬器:注意此頁面不會儲存任何資料，請自行截圖結果</div>
+        <div>起手狀態只能輸入英文字母和*，只接受5碼，字母為指定卡片，*為其他卡片，例如ABb**</div>
+      </div>
+
+      <table class="case-table" id="caseTable" aria-label="案例設定"></table>
+
+      <div class="button-row">
+        <button type="button" id="btnAdd">增加案例</button>
+        <button type="button" id="btnRemove">減少案例</button>
+        <button type="button" id="btnCalc">產生結果</button>
+        <button type="button" id="btnReset">重設</button>
+      </div>
+    </section>
+
+    <section class="panel panel-top-right">
+      <div id="rightTopSpacer" class="desc"></div>
+      <div class="result-wrap">
+        <table class="result-table" id="resultTable" aria-label="結果表格"></table>
+      </div>
+    </section>
+
+    <section class="panel panel-bottom">
+      <div class="bottom-desc">以下為牌組構成，每張卡只能輸入英文字母，相同字母視為同一張卡，區分大小寫</div>
+      <div class="deck-grid" id="deckGrid" aria-label="牌組構成"></div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var MIN_TOTAL_ROWS = 3;
+      var MAX_TOTAL_ROWS = 23;
+      var TOTAL_DECK_SLOTS = 60;
+      var DRAW_COUNT = 5;
+
+      var state = {
+        cardCnt: 40,
+        totalRows: 3,
+        cases: {},
+        startScores: {},
+        probs: {},
+        resultScores: {},
+        totalResultScore: 0,
+        hasCalculated: false,
+        deck: new Array(TOTAL_DECK_SLOTS).fill("")
+      };
+
+      var caseTable = document.getElementById("caseTable");
+      var resultTable = document.getElementById("resultTable");
+      var deckGrid = document.getElementById("deckGrid");
+      var leftDesc = document.getElementById("leftDesc");
+      var rightTopSpacer = document.getElementById("rightTopSpacer");
+
+      function toInt(val, fallback) {
+        var n = parseInt(val, 10);
+        return Number.isFinite(n) ? n : fallback;
+      }
+
+      function clamp(n, min, max) {
+        return Math.max(min, Math.min(max, n));
+      }
+
+      function sanitizeCardCntInput(value) {
+        return String(value || "").replace(/[^0-9]/g, "");
+      }
+
+      function sanitizeCasePattern(value) {
+        return String(value || "").replace(/[^A-Za-z*]/g, "").slice(0, 5);
+      }
+
+      function sanitizeScoreInput(value) {
+        return String(value || "").replace(/[^0-9]/g, "");
+      }
+
+      function sanitizeDeckChar(value) {
+        return String(value || "").replace(/[^A-Za-z]/g, "").slice(0, 1);
+      }
+
+      function caseRowIndexes() {
+        var indexes = [];
+        for (var r = 3; r <= state.totalRows; r += 1) {
+          indexes.push(r);
+        }
+        return indexes;
+      }
+
+      function formatProb(prob) {
+        return (prob * 100).toFixed(3) + "%";
+      }
+
+      function formatScore(score) {
+        if (!Number.isFinite(score)) {
+          return "0";
+        }
+        return score.toFixed(6).replace(/\.?0+$/, "") || "0";
+      }
+
+      function invalidateResults() {
+        state.probs = {};
+        state.resultScores = {};
+        state.totalResultScore = 0;
+        state.hasCalculated = false;
+      }
+
+      function combination(n, k) {
+        if (k < 0 || k > n) {
+          return 0;
+        }
+        if (k === 0 || k === n) {
+          return 1;
+        }
+        var kk = Math.min(k, n - k);
+        var result = 1;
+        for (var i = 1; i <= kk; i += 1) {
+          result = (result * (n - kk + i)) / i;
+        }
+        return result;
+      }
+
+      function buildDeckCounts() {
+        var counts = Object.create(null);
+        for (var i = 0; i < state.cardCnt; i += 1) {
+          var card = state.deck[i] || "";
+          counts[card] = (counts[card] || 0) + 1;
+        }
+        return counts;
+      }
+
+      function parseRequired(pattern) {
+        var required = Object.create(null);
+        for (var i = 0; i < pattern.length; i += 1) {
+          var ch = pattern.charAt(i);
+          if (ch !== "*") {
+            required[ch] = (required[ch] || 0) + 1;
+          }
+        }
+        return required;
+      }
+
+      function probabilityForCase(pattern, deckCounts) {
+        if (!pattern || pattern.length !== 5) {
+          return 0;
+        }
+
+        var required = parseRequired(pattern);
+        var keys = Object.keys(required);
+        for (var i = 0; i < keys.length; i += 1) {
+          if ((deckCounts[keys[i]] || 0) < required[keys[i]]) {
+            return 0;
+          }
+        }
+
+        var totalWays = combination(state.cardCnt, DRAW_COUNT);
+        if (totalWays === 0) {
+          return 0;
+        }
+
+        var requiredTotalInDeck = 0;
+        for (var j = 0; j < keys.length; j += 1) {
+          requiredTotalInDeck += deckCounts[keys[j]] || 0;
+        }
+        var otherCount = state.cardCnt - requiredTotalInDeck;
+
+        var favorable = 0;
+
+        function dfs(index, chosenRequired, waysMul) {
+          if (index === keys.length) {
+            var rest = DRAW_COUNT - chosenRequired;
+            if (rest < 0 || rest > otherCount) {
+              return;
+            }
+            favorable += waysMul * combination(otherCount, rest);
+            return;
+          }
+
+          var key = keys[index];
+          var minPick = required[key];
+          var maxPick = Math.min(deckCounts[key] || 0, DRAW_COUNT - chosenRequired);
+
+          for (var pick = minPick; pick <= maxPick; pick += 1) {
+            dfs(index + 1, chosenRequired + pick, waysMul * combination(deckCounts[key] || 0, pick));
+          }
+        }
+
+        dfs(0, 0, 1);
+        return favorable / totalWays;
+      }
+
+      function syncRightSpacer() {
+        rightTopSpacer.style.height = leftDesc.getBoundingClientRect().height + "px";
+      }
+
+      function renderCaseTable() {
+        var html = "";
+        html += "<tr>";
+        html += "<td class='col-label'>牌組張數</td>";
+        html += "<td class='col-input'><input id='cardCntInput' type='text' inputmode='numeric' value='" + state.cardCnt + "'></td>";
+        html += "</tr>";
+
+        html += "<tr>";
+        html += "<td class='col-label'>起手狀態</td>";
+        html += "<td class='col-input'>設定權重(數字1~100)</td>";
+        html += "</tr>";
+
+        var rows = caseRowIndexes();
+        for (var i = 0; i < rows.length; i += 1) {
+          var r = rows[i];
+          var cVal = state.cases[r] || "";
+          var sVal = state.startScores[r] || "";
+          html += "<tr>";
+          html += "<td class='col-label'><input data-row='" + r + "' data-type='case' type='text' value='" + escapeHtml(cVal) + "'></td>";
+          html += "<td class='col-input'><input data-row='" + r + "' data-type='score' type='text' inputmode='numeric' value='" + escapeHtml(String(sVal)) + "'></td>";
+          html += "</tr>";
+        }
+
+        caseTable.innerHTML = html;
+
+        var cardCntInput = document.getElementById("cardCntInput");
+        cardCntInput.addEventListener("input", function (e) {
+          var v = sanitizeCardCntInput(e.target.value);
+          e.target.value = v;
+        });
+        cardCntInput.addEventListener("blur", function (e) {
+          var n = clamp(toInt(e.target.value, 40), 40, 60);
+          state.cardCnt = n;
+          e.target.value = String(n);
+          updateDeckEnabledSlots();
+          invalidateResults();
+          renderResultTable();
+        });
+
+        caseTable.querySelectorAll("input[data-type='case']").forEach(function (inputEl) {
+          inputEl.addEventListener("input", function (e) {
+            var row = toInt(e.target.getAttribute("data-row"), 3);
+            var v = sanitizeCasePattern(e.target.value);
+            state.cases[row] = v;
+            e.target.value = v;
+            invalidateResults();
+            renderResultTable();
+          });
+        });
+
+        caseTable.querySelectorAll("input[data-type='score']").forEach(function (inputEl) {
+          inputEl.addEventListener("input", function (e) {
+            var row = toInt(e.target.getAttribute("data-row"), 3);
+            var raw = sanitizeScoreInput(e.target.value);
+            var n = raw === "" ? "" : clamp(toInt(raw, 1), 1, 100);
+            state.startScores[row] = n;
+            e.target.value = raw === "" ? "" : String(n);
+            invalidateResults();
+            renderResultTable();
+          });
+          inputEl.addEventListener("blur", function (e) {
+            var row = toInt(e.target.getAttribute("data-row"), 3);
+            if (state.startScores[row] === "") {
+              return;
+            }
+            var n = clamp(toInt(state.startScores[row], 1), 1, 100);
+            state.startScores[row] = n;
+            e.target.value = String(n);
+          });
+        });
+      }
+
+      function renderResultTable() {
+        var rows = caseRowIndexes();
+        var html = "";
+
+        html += "<tr>";
+        html += "<td class='col-case'>計算結果總分</td>";
+        html += "<td class='col-prob' colspan='2'>" + escapeHtml(formatScore(state.totalResultScore)) + "</td>";
+        html += "</tr>";
+
+        html += "<tr>";
+        html += "<td class='col-case'>案例</td>";
+        html += "<td class='col-prob'>機率</td>";
+        html += "<td class='col-score'>分數</td>";
+        html += "</tr>";
+
+        for (var i = 0; i < rows.length; i += 1) {
+          var r = rows[i];
+          var caseStr = state.cases[r] || "";
+          var isValidCase = caseStr.length === 5;
+          var probStr = state.hasCalculated && isValidCase ? formatProb(state.probs[r] || 0) : "0%";
+          var scoreStr = state.hasCalculated && isValidCase ? formatScore(state.resultScores[r] || 0) : "0";
+          html += "<tr>";
+          html += "<td class='col-case muted'>" + escapeHtml(caseStr) + "</td>";
+          html += "<td class='col-prob muted'>" + escapeHtml(probStr) + "</td>";
+          html += "<td class='col-score muted'>" + escapeHtml(scoreStr) + "</td>";
+          html += "</tr>";
+        }
+
+        resultTable.innerHTML = html;
+      }
+
+      function renderDeckGrid() {
+        var html = "";
+        for (var i = 0; i < TOTAL_DECK_SLOTS; i += 1) {
+          html += "<div class='deck-cell'><input class='deck-input' data-slot='" + i + "' type='text' value='" + escapeHtml(state.deck[i] || "") + "'></div>";
+        }
+        deckGrid.innerHTML = html;
+
+        deckGrid.querySelectorAll(".deck-input").forEach(function (inputEl) {
+          inputEl.addEventListener("input", function (e) {
+            var idx = toInt(e.target.getAttribute("data-slot"), 0);
+            var v = sanitizeDeckChar(e.target.value);
+            state.deck[idx] = v;
+            e.target.value = v;
+            invalidateResults();
+            renderResultTable();
+          });
+        });
+
+        updateDeckEnabledSlots();
+      }
+
+      function updateDeckEnabledSlots() {
+        var inputs = deckGrid.querySelectorAll(".deck-input");
+        for (var i = 0; i < inputs.length; i += 1) {
+          var enabled = i < state.cardCnt;
+          inputs[i].disabled = !enabled;
+          if (!enabled) {
+            inputs[i].value = "";
+            state.deck[i] = "";
+          }
+        }
+        invalidateResults();
+        renderResultTable();
+      }
+
+      function calculateAndRender(fromButton) {
+        state.probs = {};
+        state.resultScores = {};
+        state.totalResultScore = 0;
+        state.hasCalculated = true;
+
+        var deckCounts = buildDeckCounts();
+        var rows = caseRowIndexes();
+
+        for (var i = 0; i < rows.length; i += 1) {
+          var r = rows[i];
+          var pattern = state.cases[r] || "";
+          if (pattern.length === 5) {
+            var p = probabilityForCase(pattern, deckCounts);
+            state.probs[r] = p;
+            var score = clamp(toInt(state.startScores[r], 0), 0, 100);
+            var resultScore = p * score;
+            state.resultScores[r] = resultScore;
+            state.totalResultScore += resultScore;
+          } else {
+            state.probs[r] = 0;
+            state.resultScores[r] = 0;
+          }
+        }
+
+        renderResultTable();
+        if (!fromButton) {
+          syncRightSpacer();
+        }
+      }
+
+      function addCaseRow() {
+        if (state.totalRows >= MAX_TOTAL_ROWS) {
+          return;
+        }
+        state.totalRows += 1;
+        invalidateResults();
+        renderAll();
+      }
+
+      function removeCaseRow() {
+        if (state.totalRows <= MIN_TOTAL_ROWS) {
+          return;
+        }
+        delete state.cases[state.totalRows];
+        delete state.startScores[state.totalRows];
+        delete state.probs[state.totalRows];
+        delete state.resultScores[state.totalRows];
+        state.totalRows -= 1;
+        invalidateResults();
+        renderAll();
+      }
+
+      function resetAll() {
+        state.cardCnt = 40;
+        state.totalRows = 3;
+        state.cases = {};
+        state.startScores = {};
+        state.probs = {};
+        state.resultScores = {};
+        state.totalResultScore = 0;
+        state.hasCalculated = false;
+        state.deck = new Array(TOTAL_DECK_SLOTS).fill("");
+        renderAll();
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/\"/g, "&quot;")
+          .replace(/'/g, "&#039;");
+      }
+
+      function renderAll() {
+        renderCaseTable();
+        renderResultTable();
+        renderDeckGrid();
+        syncRightSpacer();
+      }
+
+      document.getElementById("btnAdd").addEventListener("click", addCaseRow);
+      document.getElementById("btnRemove").addEventListener("click", removeCaseRow);
+      document.getElementById("btnCalc").addEventListener("click", function () {
+        calculateAndRender(true);
+      });
+      document.getElementById("btnReset").addEventListener("click", resetAll);
+
+      window.addEventListener("resize", syncRightSpacer);
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
